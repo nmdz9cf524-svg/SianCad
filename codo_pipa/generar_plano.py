@@ -248,7 +248,7 @@ def to2d(p, n, xdir):
 # ---------------------------------------------------------------------------
 doc = ezdxf.new("R2010", setup=True, units=ezdxf.units.MM)
 doc.header["$MEASUREMENT"] = 1
-doc.header["$LTSCALE"] = 0.35
+doc.header["$LTSCALE"] = 0.7 / 3.0  # rayas de ~4 mm impresas a 3:1
 doc.header["$PSLTSCALE"] = 0
 doc.header["$LWDISPLAY"] = 1
 msp = doc.modelspace()
@@ -273,9 +273,9 @@ for name, (color, lt, lw) in LAYERS.items():
 
 doc.styles.add("ARIAL", font="arial.ttf")
 
-ESC = 2.0               # escala de impresion 2:1 (geometria a 1:1 en modelo)
-TXT = 3.5 / ESC         # textos de 3.5 mm impresos
-TXT_DIM = 2.5 / ESC     # cotas de 2.5 mm impresas
+ESC = 3.0               # escala de impresion 3:1 (geometria a 1:1 en modelo)
+TXT = 5.0 / ESC         # textos de 5 mm impresos
+TXT_DIM = 3.5 / ESC     # cotas de 3.5 mm impresas
 
 dim = doc.dimstyles.duplicate_entry("EZDXF", "COTAS") if "EZDXF" in doc.dimstyles else doc.dimstyles.new("COTAS")
 dim.dxf.dimtxt = TXT_DIM
@@ -547,9 +547,9 @@ def draw_threaded_insert(off):
 
 
 # ---------------------------------------------------------------------------
-# HOJA: A2 horizontal (594 x 420) impresa a escala 2:1  ->  297 x 210 en modelo
+# HOJA: 90 x 60 cm horizontal (900 x 600 mm) impresa a escala 3:1  ->  300 x 200 en modelo
 # ---------------------------------------------------------------------------
-SW, SH = 594 / ESC, 420 / ESC
+SW, SH = 900 / ESC, 600 / ESC
 BL, BM = 20 / ESC, 10 / ESC   # margen izquierdo (encuadernado) y demas margenes
 
 O_FRONT = (55.0, 148.0)
@@ -684,9 +684,9 @@ def main():
     text('CODO PIPA 1/2" x 1/2" CON OREJAS', (tx0 + 1.5, ty0 + 27), h=TXT, align=L)
     text('CPVC ASTM D2846 SDR-11 / ROSCA HEMBRA 1/2"-14 NPT', (tx0 + 1.5, ty0 + 21), h=TXT_DIM, align=L)
     text("MATERIAL: CPVC + INSERTO LATON", (tx0 + 1.5, ty0 + 15), h=TXT_DIM, align=L)
-    text("ESCALA: 2:1", (cx + 1.5, ty0 + 15), h=TXT_DIM, align=L)
+    text(f"ESCALA: {ESC:g}:1", (cx + 1.5, ty0 + 15), h=TXT_DIM, align=L)
     text("UNIDADES: mm", (tx0 + 1.5, ty0 + 9), h=TXT_DIM, align=L)
-    text("HOJA: A2  LAM. 1/1", (cx + 1.5, ty0 + 9), h=TXT_DIM, align=L)
+    text("HOJA: 90x60 cm  LAM. 1/1", (cx + 1.5, ty0 + 9), h=TXT_DIM, align=L)
     text("DIBUJO: ______________", (tx0 + 1.5, ty0 + 3), h=TXT_DIM, align=L)
     text("FECHA: 30/11/2026", (cx + 1.5, ty0 + 3), h=TXT_DIM, align=L)
 
@@ -721,9 +721,9 @@ def main():
         from ezdxf.addons.drawing import matplotlib as dm
         from ezdxf.addons.drawing.config import Configuration
         dm.qsave(msp, os.path.join(OUT_DIR, NOMBRE + ".pdf"), bg="#FFFFFF", dpi=300,
-                 config=Configuration(lineweight_scaling=0.6), size_inches=(594 / 25.4, 420 / 25.4))
-        dm.qsave(msp, os.path.join(OUT_DIR, NOMBRE + ".png"), bg="#FFFFFF", dpi=200,
-                 config=Configuration(lineweight_scaling=0.6), size_inches=(594 / 25.4, 420 / 25.4))
+                 config=Configuration(lineweight_scaling=0.6), size_inches=(900 / 25.4, 600 / 25.4))
+        dm.qsave(msp, os.path.join(OUT_DIR, NOMBRE + ".png"), bg="#FFFFFF", dpi=100,
+                 config=Configuration(lineweight_scaling=0.6), size_inches=(900 / 25.4, 600 / 25.4))
     except Exception as exc:  # la vista previa es opcional
         print("Sin vista previa:", exc)
     return path
