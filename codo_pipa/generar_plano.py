@@ -64,9 +64,8 @@ PLATE_Y0, PLATE_Y1 = 8.0, 12.0  # cara frontal / cara trasera (espesor 4)
 EAR_R = 5.0           # radio de las orejas
 HOLE_D = 4.5          # diametro de barrenos
 EARS = [(-20.0, 0.0), (20.0, 0.0), (0.0, 20.0)]  # centros (X, Z)
-TAB_NECK_Z = 9.0      # altura donde la pata superior se abre hacia las laterales
+LEG_TAPER = 12.0      # conicidad de cada pata (grados por lado); las 3 patas son iguales
 FILLET_R = 3.0        # radio concavo entre la pata superior y las laterales
-PLATE_V_Z = -10.0     # vertice inferior en "V" (detras del socket)
 
 # ---------------------------------------------------------------------------
 # MODELO 3D
@@ -125,21 +124,45 @@ def concave_fillet(c, u1, u2, r):
     return t1, mid, t2
 
 
+def _leg_edges(center, axis_deg):
+    """Bordes de una pata: rectas tangentes a la punta (R=EAR_R) con conicidad LEG_TAPER.
+    Devuelve [(punto tangente, direccion hacia el centro)] para los lados +1 / -1."""
+    ax = math.radians(axis_deg)
+    out = []
+    for side in (1, -1):
+        a = ax + math.pi - side * math.radians(LEG_TAPER)        # direccion hacia el centro
+        u = (math.cos(a), math.sin(a))
+        n = (side * u[1], -side * u[0])                          # normal hacia afuera
+        if n[0] * math.cos(ax + side * math.pi / 2) + n[1] * math.sin(ax + side * math.pi / 2) < 0:
+            n = (-n[0], -n[1])
+        out.append(((center[0] + EAR_R * n[0], center[1] + EAR_R * n[1]), u))
+    return out
+
+
+def _intersect(p, u, q, v):
+    det = u[0] * (-v[1]) - u[1] * (-v[0])
+    t = ((q[0] - p[0]) * (-v[1]) - (q[1] - p[1]) * (-v[0])) / det
+    return (p[0] + u[0] * t, p[1] + u[1] * t)
+
+
 def plate_outline():
-    """Contorno de la placa con tres patas (superior, izquierda, derecha), antihorario.
+    """Contorno de la placa con tres patas IGUALES (superior, izquierda, derecha), antihorario.
     Se construye la mitad izquierda y se refleja."""
     (lx, lz), _, (tx, tz) = EARS
     r = EAR_R
-    corner = (tx - r, TAB_NECK_Z)                         # esquina pata superior / borde
-    a_l = tangent_from_point(corner, (lx, lz), r, lambda c: max(c, key=lambda p: p[1]))
-    vpt = (0.0, PLATE_V_Z)
-    b_l = tangent_from_point(vpt, (lx, lz), r, lambda c: min(c, key=lambda p: p[1]))
+    # pata superior (eje 90 grados): borde izquierdo;  pata izquierda (eje 180): bordes sup./inf.
+    (t_l, t_u), = [e for e in _leg_edges((tx, tz), 90) if e[0][0] < tx]
+    edges_l = _leg_edges((lx, lz), 180)
+    (a_l, a_u), = [e for e in edges_l if e[0][1] > lz]
+    (b_l, b_u), = [e for e in edges_l if e[0][1] < lz]
+    corner = _intersect(t_l, t_u, a_l, a_u)
+    vpt = _intersect(b_l, b_u, (0.0, 0.0), (0.0, 1.0))           # vertice inferior en V
 
     def unit(p, q):
         L = math.hypot(q[0] - p[0], q[1] - p[1])
         return ((q[0] - p[0]) / L, (q[1] - p[1]) / L)
 
-    f1, fm, f2 = concave_fillet(corner, (0.0, 1.0), unit(corner, a_l), FILLET_R)
+    f1, fm, f2 = concave_fillet(corner, unit(corner, t_l), unit(corner, a_l), FILLET_R)
 
     def ear_arc_mid(center, p0, p1):  # punto medio del arco antihorario p0 -> p1
         a0 = math.atan2(p0[1] - center[1], p0[0] - center[0])
@@ -150,10 +173,10 @@ def plate_outline():
         return (center[0] + r * math.cos(am), center[1] + r * math.sin(am))
 
     m = lambda p: (-p[0], p[1])
-    top_r, top_l = (tx + r, tz), (tx - r, tz)
+    t_r = m(t_l)
     prims = [
-        ("arc", top_r, ear_arc_mid((tx, tz), top_r, top_l), top_l),     # punta pata superior
-        ("line", top_l, f1),
+        ("arc", t_r, ear_arc_mid((tx, tz), t_r, t_l), t_l),            # punta pata superior
+        ("line", t_l, f1),
         ("arc", f1, fm, f2),                                            # empalme concavo izq.
         ("line", f2, a_l),
         ("arc", a_l, ear_arc_mid((lx, lz), a_l, b_l), b_l),             # punta pata izquierda
@@ -162,9 +185,13 @@ def plate_outline():
         ("arc", m(b_l), ear_arc_mid((-lx, lz), m(b_l), m(a_l)), m(a_l)),  # punta pata derecha
         ("line", m(a_l), m(f2)),
         ("arc", m(f2), m(fm), m(f1)),                                   # empalme concavo der.
-        ("line", m(f1), top_r),
+        ("line", m(f1), t_r),
     ]
     return prims
+
+
+def plate_v_z():
+    return [p for p in plate_outline() if p[0] == "line"][2][2][1]
 
 
 def build_model():
@@ -623,8 +650,7 @@ def main():
     line((0, SOCK_Z1 - 2), (0, 2), "EJES", o)
     line((-27, 0), (27, 0), "EJES", o)
     tx_, tz_ = EARS[2]
-    lin_dim(rv((tx_ - EAR_R, tz_)), rv((tx_ + EAR_R, tz_)), (0, 29), 0, o)
-    lin_dim(rv(EARS[0]), rv((0.0, PLATE_V_Z)), (31, 0), 90, o)
+    lin_dim(rv(EARS[0]), rv((0.0, plate_v_z())), (31, 0), 90, o)
     d = msp.add_radius_dim(center=P(rv(EARS[1]), o), radius=EAR_R, angle=-35, dimstyle="COTAS",
                            text="3X <>", dxfattribs={"layer": "COTAS"})
     d.render()
@@ -707,7 +733,7 @@ def main():
         "1. COTAS EN mm.",
         '2. SOCKET PARA TUBO CPVC 1/2" CTS (OD 15.9)',
         '3. INSERTO DE LATON CON ROSCA 1/2"-14 NPT',
-        "4. 3 PATAS DE FIJACION, BARRENO %%c4.5",
+        "4. 3 PATAS IGUALES (R5, CONICIDAD 12%%d), BARRENO %%c4.5",
         "5. MEDIDAS APROXIMADAS: VERIFICAR",
         "   CON VERNIER ANTES DE FABRICAR",
     ]
