@@ -2,7 +2,7 @@
 Genera el plano en AutoCAD (DXF) de un codo pipa (codo con orejas / drop-ear elbow)
 CPVC 1/2" x 1/2"  -  ASTM D2846, SDR-11, con inserto roscado de laton 1/2" NPT.
 
-Vistas: frontal, lateral derecha, inferior, corte A-A (a la mitad) e isometrico.
+Vistas: frontal, lateral derecha, trasera, inferior, corte A-A (a la mitad) e isometrico.
 
 Flujo:
   1. Se modela la pieza en 3D (CadQuery / OpenCascade).
@@ -64,7 +64,9 @@ PLATE_Y0, PLATE_Y1 = 8.0, 12.0  # cara frontal / cara trasera (espesor 4)
 EAR_R = 5.0           # radio de las orejas
 HOLE_D = 4.5          # diametro de barrenos
 EARS = [(-20.0, 0.0), (20.0, 0.0), (0.0, 20.0)]  # centros (X, Z)
-PLATE_LOW_Z = -12.0   # donde la placa se une al socket
+TAB_NECK_Z = 9.0      # altura donde la pata superior se abre hacia las laterales
+FILLET_R = 3.0        # radio concavo entre la pata superior y las laterales
+PLATE_V_Z = -10.0     # vertice inferior en "V" (detras del socket)
 
 # ---------------------------------------------------------------------------
 # MODELO 3D
@@ -96,32 +98,72 @@ def tangent(a, ra, b, rb):
     return (a[0] + ra * n[0], a[1] + ra * n[1]), (b[0] + rb * n[0], b[1] + rb * n[1])
 
 
+def tangent_from_point(c, o, r, pick):
+    """Punto de tangencia desde el punto c al circulo (o, r); pick elige entre los dos."""
+    vx, vy = o[0] - c[0], o[1] - c[1]
+    L = math.hypot(vx, vy)
+    a = math.asin(r / L)
+    t = math.sqrt(L * L - r * r)
+    base = math.atan2(vy, vx)
+    cands = [(c[0] + t * math.cos(base + s), c[1] + t * math.sin(base + s)) for s in (a, -a)]
+    return pick(cands)
+
+
+def concave_fillet(c, u1, u2, r):
+    """Empalme concavo en la esquina c entre las semirrectas de direccion u1 y u2.
+    Devuelve (tangente sobre u1, punto medio del arco, tangente sobre u2)."""
+    th = math.acos(max(-1.0, min(1.0, u1[0] * u2[0] + u1[1] * u2[1])))
+    d = r / math.tan(th / 2)
+    bx, by = u1[0] + u2[0], u1[1] + u2[1]
+    bl = math.hypot(bx, by)
+    bx, by = bx / bl, by / bl
+    h = r / math.sin(th / 2)
+    ctr = (c[0] + bx * h, c[1] + by * h)
+    t1 = (c[0] + u1[0] * d, c[1] + u1[1] * d)
+    t2 = (c[0] + u2[0] * d, c[1] + u2[1] * d)
+    mid = (ctr[0] - bx * r, ctr[1] - by * r)
+    return t1, mid, t2
+
+
 def plate_outline():
-    """Contorno de la placa (envolvente de 3 orejas + union con socket), sentido antihorario."""
-    (l, _), (rgt, _), (top, _) = [(e, None) for e in EARS]
-    seq = [
-        (top, EAR_R),
-        (l, EAR_R),
-        ((-BODY_R, PLATE_LOW_Z), 0.0),
-        ((BODY_R, PLATE_LOW_Z), 0.0),
-        (rgt, EAR_R),
+    """Contorno de la placa con tres patas (superior, izquierda, derecha), antihorario.
+    Se construye la mitad izquierda y se refleja."""
+    (lx, lz), _, (tx, tz) = EARS
+    r = EAR_R
+    corner = (tx - r, TAB_NECK_Z)                         # esquina pata superior / borde
+    a_l = tangent_from_point(corner, (lx, lz), r, lambda c: max(c, key=lambda p: p[1]))
+    vpt = (0.0, PLATE_V_Z)
+    b_l = tangent_from_point(vpt, (lx, lz), r, lambda c: min(c, key=lambda p: p[1]))
+
+    def unit(p, q):
+        L = math.hypot(q[0] - p[0], q[1] - p[1])
+        return ((q[0] - p[0]) / L, (q[1] - p[1]) / L)
+
+    f1, fm, f2 = concave_fillet(corner, (0.0, 1.0), unit(corner, a_l), FILLET_R)
+
+    def ear_arc_mid(center, p0, p1):  # punto medio del arco antihorario p0 -> p1
+        a0 = math.atan2(p0[1] - center[1], p0[0] - center[0])
+        a1 = math.atan2(p1[1] - center[1], p1[0] - center[0])
+        while a1 <= a0:
+            a1 += 2 * math.pi
+        am = 0.5 * (a0 + a1)
+        return (center[0] + r * math.cos(am), center[1] + r * math.sin(am))
+
+    m = lambda p: (-p[0], p[1])
+    top_r, top_l = (tx + r, tz), (tx - r, tz)
+    prims = [
+        ("arc", top_r, ear_arc_mid((tx, tz), top_r, top_l), top_l),     # punta pata superior
+        ("line", top_l, f1),
+        ("arc", f1, fm, f2),                                            # empalme concavo izq.
+        ("line", f2, a_l),
+        ("arc", a_l, ear_arc_mid((lx, lz), a_l, b_l), b_l),             # punta pata izquierda
+        ("line", b_l, vpt),
+        ("line", vpt, m(b_l)),
+        ("arc", m(b_l), ear_arc_mid((-lx, lz), m(b_l), m(a_l)), m(a_l)),  # punta pata derecha
+        ("line", m(a_l), m(f2)),
+        ("arc", m(f2), m(fm), m(f1)),                                   # empalme concavo der.
+        ("line", m(f1), top_r),
     ]
-    n = len(seq)
-    t_out, t_in = [None] * n, [None] * n
-    for i in range(n):
-        (a, ra), (b, rb) = seq[i], seq[(i + 1) % n]
-        t_out[i], t_in[(i + 1) % n] = tangent(a, ra, b, rb)
-    prims = []  # ('arc', start, mid, end) | ('line', start, end)
-    for i in range(n):
-        c, r = seq[i]
-        if r > 0:
-            a0 = math.atan2(t_in[i][1] - c[1], t_in[i][0] - c[0])
-            a1 = math.atan2(t_out[i][1] - c[1], t_out[i][0] - c[0])
-            while a1 <= a0:
-                a1 += 2 * math.pi
-            am = 0.5 * (a0 + a1)
-            prims.append(("arc", t_in[i], (c[0] + r * math.cos(am), c[1] + r * math.sin(am)), t_out[i]))
-        prims.append(("line", t_out[i], t_in[(i + 1) % n]))
     return prims
 
 
@@ -169,6 +211,7 @@ VIEWS = {
     "frontal": ((0, -1, 0), (1, 0, 0)),
     "lateral": ((1, 0, 0), (0, 1, 0)),
     "inferior": ((0, 0, -1), (1, 0, 0)),
+    "trasera": ((0, 1, 0), (-1, 0, 0)),
     "iso": ((1, -1, 1), (1, 1, 0)),
 }
 
@@ -504,17 +547,18 @@ def draw_threaded_insert(off):
 
 
 # ---------------------------------------------------------------------------
-# HOJA: A3 horizontal (420 x 297) impresa a escala 2:1  ->  210 x 148.5 en modelo
+# HOJA: A2 horizontal (594 x 420) impresa a escala 2:1  ->  297 x 210 en modelo
 # ---------------------------------------------------------------------------
-SW, SH = 420 / ESC, 297 / ESC
+SW, SH = 594 / ESC, 420 / ESC
 BL, BM = 20 / ESC, 10 / ESC   # margen izquierdo (encuadernado) y demas margenes
 
-O_FRONT = (55.0, 98.0)
-O_SIDE = (121.0, 98.0)
-O_SECT = (178.0, 98.0)
-O_BOTTOM = (55.0, 27.0)
-O_ISO = (108.0, 33.0)
-ISO_S = 0.5 * math.sqrt(3.0 / 2.0)  # dibujo isometrico a escala 1:1 impresa
+O_FRONT = (55.0, 148.0)
+O_SIDE = (127.0, 148.0)
+O_REAR = (190.0, 148.0)
+O_SECT = (258.0, 148.0)
+O_BOTTOM = (55.0, 62.0)
+O_ISO = (148.0, 66.0)
+ISO_S = math.sqrt(3.0 / 2.0)  # dibujo isometrico (misma escala 2:1)
 
 
 def main():
@@ -569,6 +613,27 @@ def main():
     lin_dim((PLATE_Y1, 0), (BODY_R, SOCK_Z1), (PLATE_Y1 + 6, 0), 90, o)
     text("VISTA LATERAL DERECHA", P((-8, SOCK_Z1 - 9), o), h=TXT)
 
+    # ---------------- VISTA TRASERA ----------------
+    draw_view(part, "trasera", O_REAR)
+    o = O_REAR
+    rv = lambda p: (-p[0], p[1])          # (X, Z) del modelo -> coordenadas de la vista trasera
+    for (x, z) in EARS:
+        center_cross(rv((x, z)), HOLE_D / 2, o)
+    line((0, SOCK_Z1 - 2), (0, 2), "EJES", o)
+    line((-27, 0), (27, 0), "EJES", o)
+    tx_, tz_ = EARS[2]
+    lin_dim(rv((tx_ - EAR_R, tz_)), rv((tx_ + EAR_R, tz_)), (0, 29), 0, o)
+    lin_dim(rv(EARS[0]), rv((0.0, PLATE_V_Z)), (31, 0), 90, o)
+    d = msp.add_radius_dim(center=P(rv(EARS[1]), o), radius=EAR_R, angle=-35, dimstyle="COTAS",
+                           text="3X <>", dxfattribs={"layer": "COTAS"})
+    d.render()
+    fil = [p for p in plate_outline() if p[0] == "arc"][1]      # empalme concavo izquierdo
+    fa = ConstructionArc.from_3p(fil[1], fil[3], fil[2])
+    d = msp.add_radius_dim(center=P(rv((fa.center.x, fa.center.y)), o), radius=FILLET_R, angle=60,
+                           dimstyle="COTAS", text="2X <>", dxfattribs={"layer": "COTAS"})
+    d.render()
+    text("VISTA TRASERA", P((0, SOCK_Z1 - 9), o), h=TXT)
+
     # ---------------- CORTE A-A ----------------
     cutbox = cq.Solid.makeBox(100, 100, 100, V(-100, -50, -50))
     body_h = body.intersect(cutbox).clean()
@@ -600,7 +665,7 @@ def main():
 
     # ---------------- ISOMETRICO ----------------
     draw_view(part, "iso", O_ISO, hidden=False, s=ISO_S, center=True)
-    text("ISOMETRICO (ESC. 1:1)", (O_ISO[0], O_BOTTOM[1] - PLATE_Y1 - 7), h=TXT)
+    text("ISOMETRICO", (O_ISO[0], 20.0), h=TXT)
 
     # ---------------- MARCO Y CUADRO DE DATOS ----------------
     msp.add_lwpolyline([(0, 0), (SW, 0), (SW, SH), (0, SH)], close=True, dxfattribs={"layer": "MARCO_FINO"})
@@ -621,7 +686,7 @@ def main():
     text("MATERIAL: CPVC + INSERTO LATON", (tx0 + 1.5, ty0 + 15), h=TXT_DIM, align=L)
     text("ESCALA: 2:1", (cx + 1.5, ty0 + 15), h=TXT_DIM, align=L)
     text("UNIDADES: mm", (tx0 + 1.5, ty0 + 9), h=TXT_DIM, align=L)
-    text("HOJA: A3  LAM. 1/1", (cx + 1.5, ty0 + 9), h=TXT_DIM, align=L)
+    text("HOJA: A2  LAM. 1/1", (cx + 1.5, ty0 + 9), h=TXT_DIM, align=L)
     text("DIBUJO: ______________", (tx0 + 1.5, ty0 + 3), h=TXT_DIM, align=L)
     text("FECHA: 30/11/2026", (cx + 1.5, ty0 + 3), h=TXT_DIM, align=L)
 
@@ -641,7 +706,7 @@ def main():
         "1. COTAS EN mm.",
         '2. SOCKET PARA TUBO CPVC 1/2" CTS (OD 15.9)',
         '3. INSERTO DE LATON CON ROSCA 1/2"-14 NPT',
-        "4. 3 OREJAS DE FIJACION, BARRENO %%c4.5",
+        "4. 3 PATAS DE FIJACION, BARRENO %%c4.5",
         "5. MEDIDAS APROXIMADAS: VERIFICAR",
         "   CON VERNIER ANTES DE FABRICAR",
     ]
@@ -656,9 +721,9 @@ def main():
         from ezdxf.addons.drawing import matplotlib as dm
         from ezdxf.addons.drawing.config import Configuration
         dm.qsave(msp, os.path.join(OUT_DIR, NOMBRE + ".pdf"), bg="#FFFFFF", dpi=300,
-                 config=Configuration(lineweight_scaling=0.6), size_inches=(420 / 25.4, 297 / 25.4))
+                 config=Configuration(lineweight_scaling=0.6), size_inches=(594 / 25.4, 420 / 25.4))
         dm.qsave(msp, os.path.join(OUT_DIR, NOMBRE + ".png"), bg="#FFFFFF", dpi=200,
-                 config=Configuration(lineweight_scaling=0.6), size_inches=(420 / 25.4, 297 / 25.4))
+                 config=Configuration(lineweight_scaling=0.6), size_inches=(594 / 25.4, 420 / 25.4))
     except Exception as exc:  # la vista previa es opcional
         print("Sin vista previa:", exc)
     return path
