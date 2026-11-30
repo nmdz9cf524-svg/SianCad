@@ -47,6 +47,8 @@ INS_Y1 = -12.0        # fondo del inserto
 THR_MINOR_R = 9.3     # radio menor rosca 1/2" NPT (Ø18.6, cresta interna)
 THR_MAJOR_R = 10.65   # radio mayor rosca 1/2" NPT (Ø21.3)
 THR_LEN = 14.0        # longitud de rosca util
+THR_PITCH = 25.4 / 14 # paso NPT 1/2" = 14 hilos por pulgada (1.814 mm)
+THR_ANGLE = 60.0      # angulo del filete
 
 # Cuerpo / codo
 BODY_R = 10.5         # radio exterior de codo y socket (Ø21)
@@ -432,6 +434,75 @@ def hatch_section(solid, off, pattern, scale, angle, color):
             h.paths.add_polyline_path(pts, is_closed=True, flags=flag)
 
 
+def thread_profile(y0, y1, phase):
+    """Perfil del filete (Y, r) desde y0 hasta y1: crestas en el diametro menor,
+    raices en el mayor, flancos a 60 grados. 'phase' desplaza el inicio (helice)."""
+    p = THR_PITCH
+    d = THR_MAJOR_R - THR_MINOR_R
+    w = d * math.tan(math.radians(THR_ANGLE / 2))  # avance de cada flanco
+    flat = max((p - 2 * w) / 2, 0.0)                # cresta y raiz truncadas
+    pattern = [(0.0, THR_MINOR_R), (flat, THR_MINOR_R), (flat + w, THR_MAJOR_R),
+               (2 * flat + w, THR_MAJOR_R), (p, THR_MINOR_R)]
+
+    def r_at(y):
+        u = (y - y0 - phase) % p
+        for (ua, ra), (ub, rb) in zip(pattern, pattern[1:]):
+            if ua <= u <= ub:
+                return ra if ub == ua else ra + (rb - ra) * (u - ua) / (ub - ua)
+        return THR_MINOR_R
+
+    ys = {y0, y1}
+    k = -1
+    while True:
+        base = y0 + phase + k * p
+        if base > y1:
+            break
+        for u, _ in pattern:
+            if y0 < base + u < y1:
+                ys.add(base + u)
+        k += 1
+    pts = [(y, r_at(y)) for y in sorted(ys)]
+    if pts[-1][1] > THR_MINOR_R + 1e-9:          # fin de rosca: baja al diametro menor
+        pts.append((y1, THR_MINOR_R))
+    return pts
+
+
+def draw_threaded_insert(off):
+    """Inserto de laton en el corte A-A con los dientes de la rosca dibujados."""
+    y_thr = HUB_Y0 + THR_LEN
+    half = THR_PITCH / 2
+    for sign, phase in ((1, 0.0), (-1, half)):
+        prof = thread_profile(HUB_Y0, y_thr, phase)
+        poly = [(HUB_Y0, INS_R), (INS_Y1, INS_R), (INS_Y1, THR_MINOR_R), (y_thr, THR_MINOR_R)]
+        poly += list(reversed(prof))
+        pts = [P((y, sign * r), off) for (y, r) in poly]
+        # quitar puntos repetidos consecutivos
+        clean = [pts[0]]
+        for q in pts[1:]:
+            if math.hypot(q[0] - clean[-1][0], q[1] - clean[-1][1]) > 1e-6:
+                clean.append(q)
+        msp.add_lwpolyline(clean, close=True, dxfattribs={"layer": "VISIBLE"})
+        h = msp.add_hatch(color=2, dxfattribs={"layer": "ACHURADO"})
+        h.set_pattern_fill("ANSI31", scale=0.25, angle=90)
+        h.paths.add_polyline_path(clean, is_closed=True, flags=1)
+
+    # filetes del lado opuesto (al fondo del barreno): lineas inclinadas de cresta a cresta
+    d = THR_MAJOR_R - THR_MINOR_R
+    w = d * math.tan(math.radians(THR_ANGLE / 2))
+    flat = max((THR_PITCH - 2 * w) / 2, 0.0)
+    for prof_phase, layer, r in ((flat / 2, "VISIBLE", THR_MINOR_R), (flat * 1.5 + w, "ROSCA", THR_MINOR_R)):
+        k = 0
+        while True:
+            yt = HUB_Y0 + prof_phase + k * THR_PITCH
+            yb = yt + half
+            if yb > y_thr - 0.3:
+                break
+            line((yt, r), (yb, -r), layer, off)
+            k += 1
+    # borde de la boca de la rosca
+    line((HUB_Y0, THR_MINOR_R), (HUB_Y0, -THR_MINOR_R), "VISIBLE", off)
+
+
 # ---------------------------------------------------------------------------
 # HOJA: A3 horizontal (420 x 297) impresa a escala 2:1  ->  210 x 148.5 en modelo
 # ---------------------------------------------------------------------------
@@ -502,15 +573,12 @@ def main():
     cutbox = cq.Solid.makeBox(100, 100, 100, V(-100, -50, -50))
     body_h = body.intersect(cutbox).clean()
     ins_h = insert.intersect(cutbox).clean()
-    draw_view(cq.Compound.makeCompound([body_h, ins_h]), "lateral", O_SECT, hidden=False)
+    draw_view(body_h, "lateral", O_SECT, hidden=False)
     o = O_SECT
     hatch_section(body_h, o, "ANSI31", 0.25, 0, 8)
-    hatch_section(ins_h, o, "ANSI31", 0.25, 90, 2)
+    draw_threaded_insert(o)
     line((HUB_Y0 - 2, 0), (PLATE_Y1 + 2, 0), "EJES", o)
     line((0, SOCK_Z1 - 2), (0, 2), "EJES", o)
-    for zz in (THR_MAJOR_R, -THR_MAJOR_R):
-        line((HUB_Y0, zz), (HUB_Y0 + THR_LEN, zz), "ROSCA", o)
-        line((HUB_Y0 + THR_LEN, zz), (HUB_Y0 + THR_LEN, math.copysign(THR_MINOR_R, zz)), "VISIBLE", o)
     lin_dim((-SOCK_R, SOCK_Z1), (SOCK_R, SOCK_Z1), (0, SOCK_Z1 - 5), 0, o, "%%c<>")
     lin_dim((SOCK_R, SOCK_Z1), (SOCK_R, SOCK_Z1 + SOCK_DEPTH), (BODY_R + 4, 0), 90, o)
     lin_dim((HUB_Y0, INS_R), (HUB_Y0, -INS_R), (HUB_Y0 - 5, 0), 90, o, "%%c<>")
