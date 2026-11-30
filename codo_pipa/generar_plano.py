@@ -246,7 +246,8 @@ def to2d(p, n, xdir):
 # ---------------------------------------------------------------------------
 # DXF
 # ---------------------------------------------------------------------------
-doc = ezdxf.new("R2010", setup=True, units=ezdxf.units.MM)
+DXF_VER = os.environ.get("DXF_VER", "R2010")   # R2010 (AutoCAD 2010+) o R2000 (AutoCAD 2000+)
+doc = ezdxf.new(DXF_VER, setup=True, units=ezdxf.units.MM)
 doc.header["$MEASUREMENT"] = 1
 doc.header["$LTSCALE"] = 0.7 / 3.0  # rayas de ~4 mm impresas a 3:1
 doc.header["$PSLTSCALE"] = 0
@@ -713,8 +714,12 @@ def main():
     for i, t in enumerate(notas):
         text(t, (tx0, ty0 + th + 20 - i * 2.7), h=TXT_DIM, align=L)
 
-    path = os.path.join(OUT_DIR, NOMBRE + ".dxf")
+    suf = "" if DXF_VER == "R2010" else "_" + DXF_VER
+    path = os.path.join(OUT_DIR, NOMBRE + suf + ".dxf")
     doc.saveas(path)
+    if suf:  # copia de compatibilidad: solo el DXF
+        print("DXF:", path)
+        return path
     cq.exporters.export(cq.Workplane().add(part), os.path.join(OUT_DIR, NOMBRE + ".step"))
     print("DXF:", path)
     try:
