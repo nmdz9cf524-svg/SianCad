@@ -24,6 +24,15 @@ ARCHIVO = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "Proyecto_Fin
 
 CAPA_COTAS = "G - Cotas"
 CAPA_SOLAPA = "G - Solapa Datos"
+CAPA_TORN = "M - Tornilleria"
+
+# Bloques de Autodesk Symbols (dibujados en pulgadas; el dibujo esta en cm)
+BLOQUES_DIR = os.path.join(HERE, "..", "bloques", "dxf")
+TORN_PV, TORN_SV = "0d25 Bolt Hexhead Pv", "0d25 Bolt Hexhead Sv"
+TUERCA_PV, TUERCA_SV = "M4 Hex Nut Pv", "M4 Hex Nut Sv"
+ESC_TORN_D = 1.6      # 1/4" -> vastago Ø0.40 cm y cabeza de 0.70 entre caras (M4)
+ESC_TORN_L = 1.1      # largo 1.1 cm desde el asiento de la cabeza
+ESC_TUERCA = 2.54     # pulgadas -> cm: tuerca M4 a tamano real
 AZUL = 5
 TXT_COTA = 0.15          # 1.5 mm impresos a 1:1 (proporcional a la pieza de ~5 cm)
 ESTILO_TXT = "ARIAL"
@@ -39,11 +48,11 @@ MR = TextEntityAlignment.MIDDLE_RIGHT
 
 
 def preparar(doc):
-    for nombre, color, lw in ((CAPA_COTAS, AZUL, 18), (CAPA_SOLAPA, 7, 25)):
+    for nombre, color, lw in ((CAPA_COTAS, AZUL, 18), (CAPA_SOLAPA, 7, 25), (CAPA_TORN, 7, 25)):
         if nombre not in doc.layers:
             doc.layers.add(nombre, color=color, linetype="Continuous", lineweight=lw)
     msp = doc.modelspace()
-    for e in list(msp.query(f'*[layer=="{CAPA_COTAS}" | layer=="{CAPA_SOLAPA}"]')):
+    for e in list(msp.query(f'*[layer=="{CAPA_COTAS}" | layer=="{CAPA_SOLAPA}" | layer=="{CAPA_TORN}"]')):
         msp.delete_entity(e)
     # estilos de cotas del usuario ("Cotas" y "Cotas Isométrico"), con tamanos legibles
     # (azul, precision 0.00 lineal y angular, cm). DIMRND=0 hacia redondear a entero: se elimina.
@@ -217,12 +226,15 @@ def solapa(msp):
                 texto(msp, val, (x + 0.2, y + 0.45), h_val, cap, ML)
             x += w
 
+    # tabla de bloques utilizados, encima de la solapa (dentro del panel carta)
+    y1 = tabla_bloques(msp, x0, x1, y1)
+
     # notas sobre la solapa
     notas = [
         "NOTAS:",
         "1. ACOTACIONES EN cm, PRECISIÓN 0.00.",
         '2. ROSCA INTERIOR 1/2" NPT EN INSERTO DE LATÓN.',
-        "3. 3 PATAS DE FIJACIÓN CON BARRENO %%c0.45.",
+        "3. 3 PATAS CON BARRENO %%c0.45, TORNILLO Y TUERCA M4.",
         "4. DOBLAR EL PLIEGO A TAMAÑO CARTA (21.6 x 27.9 cm)",
         "   SEGÚN LAS MARCAS; LA SOLAPA QUEDA AL FRENTE.",
     ]
@@ -243,6 +255,108 @@ def solapa(msp):
 
 
 # ---------------------------------------------------------------------------
+# TORNILLOS Y TUERCAS (bloques de Autodesk Symbols) en los barrenos de cada vista
+# ---------------------------------------------------------------------------
+def importar_bloques(doc):
+    from ezdxf.addons import Importer
+    for archivo, nombres in (("BOLTS_HEX_HEAD.dxf", (TORN_PV, TORN_SV)),
+                             ("METRIC_NUTS_HEX.dxf", (TUERCA_PV, TUERCA_SV))):
+        faltan = [n for n in nombres if n not in doc.blocks]
+        if not faltan:
+            continue
+        origen = ezdxf.readfile(os.path.join(BLOQUES_DIR, archivo))
+        imp = Importer(origen, doc)
+        for n in faltan:
+            imp.import_block(n)
+        imp.finalize()
+
+
+def bloque(msp, nombre, pos, rot=0.0, sx=1.0, sy=None, capa=CAPA_TORN):
+    msp.add_blockref(nombre, pos, dxfattribs={"layer": capa, "rotation": rot, "xscale": sx,
+                                              "yscale": sx if sy is None else sy})
+
+
+def tornillo_lado(msp, x, y_cara_sup, y_cara_inf):
+    """Tornillo (cabeza sobre la pata, vastago hacia abajo) y tuerca bajo la placa, de perfil."""
+    bloque(msp, TORN_SV, (x, y_cara_sup), 270, ESC_TORN_L, ESC_TORN_D)
+    bloque(msp, TUERCA_SV, (x, y_cara_inf), 90, ESC_TUERCA)
+
+
+def tornillos(msp):
+    # VISTA FRONTAL (x = 45 + X, y = 29 + Z): barrenos laterales. El trasero queda detras
+    # del socket y sobre el eje de corte C-C, igual que en el dibujo original (no se muestra).
+    for x in (42.895, 47.105):
+        tornillo_lado(msp, x, 29.5, 29.0)
+    # VISTA LATERAL (x = 55.4 - Y): barrenos laterales (en el eje) y barreno trasero
+    for x in (55.4, 57.455):
+        tornillo_lado(msp, x, 29.5, 29.0)
+    # CORTE C-C (x = 34.6 + Y): barreno trasero, en el plano de corte (la tornilleria no se achura)
+    tornillo_lado(msp, 32.545, 29.5, 29.0)
+    # VISTA SUPERIOR: cabeza hexagonal de cada tornillo
+    for c in ((42.895, 40.7), (47.105, 40.7), (45.0, 42.755)):
+        bloque(msp, TORN_PV, c, 0, ESC_TORN_D)
+    # VISTA INFERIOR: tuerca de cada tornillo
+    for c in ((42.895, 21.1), (47.105, 21.1), (45.0, 19.045)):
+        bloque(msp, TUERCA_PV, c, 0, ESC_TUERCA)
+    # DETALLE D (escala 2:1): cabeza del tornillo trasero
+    bloque(msp, TORN_PV, (34.595, 40.7), 0, 2 * ESC_TORN_D)
+
+
+def tabla_bloques(msp, x0, x1, y_base):
+    """Tabla BLOQUES UTILIZADOS con vista previa, nombre, archivo, escala y cantidad."""
+    cap = CAPA_SOLAPA
+    L = lambda a, b: msp.add_line(a, b, dxfattribs={"layer": cap})
+    W = x1 - x0
+    cols = [(0.28, "VISTA PREVIA (x1.5)"), (0.34, "BLOQUE"), (0.20, "ARCHIVO (.DWG)"),
+            (0.11, "ESCALA"), (0.07, "CANT.")]
+    filas = [
+        ("TORNILLO CABEZA HEXAGONAL", f"{TORN_PV} / Sv", "BOLTS HEX HEAD",
+         f"{ESC_TORN_D:g} x {ESC_TORN_L:g}", "3", "torn"),
+        ("TUERCA HEXAGONAL M4", f"{TUERCA_PV} / Sv", "METRIC NUTS HEX", f"{ESC_TUERCA:g}", "3", "tuerca"),
+    ]
+    h_tit, h_enc, h_fila = 0.8, 0.6, 1.8
+    alto = h_tit + h_enc + h_fila * len(filas)
+    y_top = y_base + alto
+    msp.add_lwpolyline([(x0, y_base), (x1, y_base), (x1, y_top), (x0, y_top)], close=True,
+                       dxfattribs={"layer": cap, "lineweight": 50})
+    y = y_top - h_tit
+    L((x0, y), (x1, y))
+    texto(msp, "BLOQUES UTILIZADOS (AUTODESK SYMBOLS / MECHANICAL / FASTENERS)",
+          (x0 + W / 2, y + h_tit / 2), 0.28, cap, MC)
+    # encabezados
+    xs = [x0]
+    for frac, _ in cols:
+        xs.append(xs[-1] + W * frac)
+    for (frac, nombre), xa, xb in zip(cols, xs, xs[1:]):
+        texto(msp, nombre, ((xa + xb) / 2, y - h_enc / 2), 0.2, cap, MC)
+    y -= h_enc
+    L((x0, y), (x1, y))
+    for desc, nombre, archivo, esc, cant, tipo in filas:
+        ym = y - h_fila / 2
+        texto(msp, desc, (xs[1] + 0.15, ym + 0.3), 0.22, cap, ML)
+        texto(msp, nombre, (xs[1] + 0.15, ym - 0.3), 0.2, cap, ML)
+        texto(msp, archivo, (xs[2] + 0.15, ym), 0.2, cap, ML)
+        texto(msp, esc, ((xs[3] + xs[4]) / 2, ym), 0.22, cap, MC)
+        texto(msp, cant, ((xs[4] + xs[5]) / 2, ym), 0.22, cap, MC)
+        # vista previa: vista lateral (Sv) y vista de planta (Pv) del bloque
+        k = 1.5  # vista previa ampliada
+        if tipo == "torn":
+            bloque(msp, TORN_SV, (xs[0] + 0.75, ym + 0.1), 0, k * ESC_TORN_L, k * ESC_TORN_D, capa=cap)
+            bloque(msp, TORN_PV, (xs[0] + 3.9, ym + 0.1), 0, k * ESC_TORN_D, capa=cap)
+        else:
+            bloque(msp, TUERCA_SV, (xs[0] + 1.6, ym + 0.1), 0, k * ESC_TUERCA, capa=cap)
+            bloque(msp, TUERCA_PV, (xs[0] + 3.9, ym + 0.1), 0, k * ESC_TUERCA, capa=cap)
+        texto(msp, "Sv", (xs[0] + 1.4, ym - 0.72), 0.15, cap, MC)
+        texto(msp, "Pv", (xs[0] + 3.9, ym - 0.72), 0.15, cap, MC)
+        y -= h_fila
+        if y > y_base + 1e-6:
+            L((x0, y), (x1, y))
+    for xa in xs[1:-1]:
+        L((xa, y_base), (xa, y_top - h_tit))
+    return y_top
+
+
+# ---------------------------------------------------------------------------
 # COTAS DEL ISOMETRICO (alineadas a los ejes isometricos, lineas de extension oblicuas)
 # ---------------------------------------------------------------------------
 def proyeccion_iso():
@@ -252,7 +366,7 @@ def proyeccion_iso():
     iso = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(iso)
     cuerpo, inserto = iso.modelo()
-    aristas = iso.aristas_visibles(iso.cq.Compound.makeCompound([cuerpo, inserto]))
+    aristas = iso.aristas_visibles(iso.cq.Compound.makeCompound([cuerpo, inserto] + iso.tornilleria()))
     bb = iso.cq.Compound.makeCompound(aristas).BoundingBox()
     S = iso.ISO_S
     off = (iso.ISO_CENTRO_X - S * bb.center.x, iso.ISO_BASE_Y - S * bb.ymin)
@@ -301,6 +415,8 @@ def main():
     doc.header["$LUPREC"] = 2      # precision de unidades lineales del dibujo
     doc.header["$AUPREC"] = 2      # precision de unidades angulares del dibujo
     msp = preparar(doc)
+    importar_bloques(doc)
+    tornillos(msp)
     cotas(msp)
     cotas_iso(msp)
     caja = solapa(msp)

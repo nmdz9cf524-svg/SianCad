@@ -55,6 +55,15 @@ ROSCA_Z0 = 1.9                   # fondo de la rosca (profundidad 1.9)
 ROSCA_PASO = 0.21                # paso dibujado en el corte C-C
 ROSCA_Z_INI = 1.912              # primera linea de rosca del corte C-C (lado -Y de la pared)
 
+# Tornilleria (mismas medidas que los bloques de Autodesk Symbols escalados en las vistas):
+#   "0d25 Bolt Hexhead" (pulgadas) con escala 1.1 a lo largo y 1.6 en diametro -> M4 x 1.1 cm
+#   "M4 Hex Nut" (pulgadas) con escala 2.54 -> tuerca M4 real
+TORN_R = 0.2                     # vastago Ø0.40
+TORN_LARGO = 1.1                 # desde el asiento de la cabeza
+CABEZA_E = 0.188 * 1.1           # espesor de la cabeza
+HEX_ENTRECARAS = 0.70            # cabeza y tuerca M4: 7 mm entre caras
+TUERCA_E = 0.126 * 2.54          # espesor de la tuerca M4
+
 ISO_S = math.sqrt(3.0 / 2.0)     # dibujo isometrico: medidas reales sobre los ejes
 ISO_CENTRO_X = 55.4              # alineado con la VISTA LATERAL
 ISO_BASE_Y = 37.4                # por encima del titulo
@@ -116,6 +125,25 @@ def modelo():
     inserto = cyl(INSERTO_R, (0, 0, ROSCA_Z0), (0, 0, 1), SALIDA_Z1 - ROSCA_Z0)
     inserto = inserto.cut(cyl(ROSCA_R, (0, 0, ROSCA_Z0 - 0.1), (0, 0, 1), 3))
     return cuerpo, inserto.clean()
+
+
+def hexagono(z0, alto, x, y):
+    """Prisma hexagonal con esquinas hacia +/-Y (como el bloque en vista de planta)."""
+    rc = HEX_ENTRECARAS / math.sqrt(3)            # radio a las esquinas
+    pts = [(x + rc * math.cos(math.radians(90 + 60 * k)), y + rc * math.sin(math.radians(90 + 60 * k)))
+           for k in range(6)]
+    return cq.Workplane("XY", origin=(0, 0, z0)).polyline(pts).close().extrude(alto).val()
+
+
+def tornilleria():
+    """Tornillo (cabeza arriba de la pata) y tuerca (bajo la placa) en cada barreno."""
+    piezas = []
+    for (x, y) in BARRENOS:
+        cabeza = hexagono(PLACA_E, CABEZA_E, x, y)
+        vastago = cyl(TORN_R, (x, y, PLACA_E - TORN_LARGO), (0, 0, 1), TORN_LARGO)
+        tuerca = hexagono(-TUERCA_E, TUERCA_E, x, y).cut(cyl(TORN_R, (x, y, -1), (0, 0, 1), 2))
+        piezas += [cabeza.fuse(vastago).clean(), tuerca]
+    return piezas
 
 
 def lineas_rosca():
@@ -247,7 +275,7 @@ def main():
             msp.delete_entity(e)
 
     cuerpo, inserto = modelo()
-    aristas = aristas_visibles(cq.Compound.makeCompound([cuerpo, inserto]))
+    aristas = aristas_visibles(cq.Compound.makeCompound([cuerpo, inserto] + tornilleria()))
     bb = cq.Compound.makeCompound(aristas).BoundingBox()
     off = (ISO_CENTRO_X - ISO_S * bb.center.x, ISO_BASE_Y - ISO_S * bb.ymin)
     T = lambda v: (off[0] + ISO_S * v.x, off[1] + ISO_S * v.y)
