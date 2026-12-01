@@ -25,7 +25,7 @@ ARCHIVO = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "Proyecto_Fin
 CAPA_COTAS = "G - Cotas"
 CAPA_SOLAPA = "G - Solapa Datos"
 AZUL = 5
-TXT_COTA = 0.25          # 2.5 mm impresos a 1:1
+TXT_COTA = 0.15          # 1.5 mm impresos a 1:1 (proporcional a la pieza de ~5 cm)
 ESTILO_TXT = "ARIAL"
 
 # Pliego y doblez
@@ -56,10 +56,10 @@ def preparar(doc):
 def configurar_estilo(st):
     st.dxf.discard("dimrnd")
     st.dxf.dimtxt = TXT_COTA
-    st.dxf.dimasz = 0.18
-    st.dxf.dimexe = 0.10
-    st.dxf.dimexo = 0.06
-    st.dxf.dimgap = 0.06
+    st.dxf.dimasz = 0.10
+    st.dxf.dimexe = 0.06
+    st.dxf.dimexo = 0.04
+    st.dxf.dimgap = 0.04
     st.dxf.dimdec = 2          # precision 0.00 en cotas lineales
     st.dxf.dimadec = 2         # precision 0.00 en cotas angulares
     st.dxf.dimzin = 0          # siempre 2 decimales (3.80, 2.00)
@@ -115,12 +115,12 @@ def referencia(msp, pts, s, align=ML):
         msp.add_line(a, b, dxfattribs={"layer": CAPA_COTAS})
     (x0, y0), (x1, y1) = pts[0], pts[1]
     ang = math.atan2(y1 - y0, x1 - x0)
-    L, w = 0.18, 0.05
+    L, w = 0.10, 0.03
     bx, by = x0 + L * math.cos(ang), y0 + L * math.sin(ang)
     nx, ny = -math.sin(ang) * w, math.cos(ang) * w
     msp.add_solid([(x0, y0), (bx + nx, by + ny), (bx - nx, by - ny)], dxfattribs={"layer": CAPA_COTAS})
     ex, ey = pts[-1]
-    dx = 0.08 if align == ML else -0.08
+    dx = 0.05 if align == ML else -0.05
     texto(msp, s, (ex + dx, ey), TXT_COTA, CAPA_COTAS, align)
 
 
@@ -188,13 +188,11 @@ def solapa(msp):
         (1.4, [(1.0, "CARRERA / MATERIA:", "")]),
         (2.4, [(1.0, "TÍTULO:", 'CODO PIPA 1/2" x 1/2" CPVC CON 3 PATAS')]),
         (1.4, [(0.5, "PRÁCTICA No.:", ""), (0.5, "NOMBRE DE LA PRÁCTICA:", "PROYECTO FINAL")]),
-        (1.4, [(0.65, "ALUMNO(A):", ""), (0.35, "No. CONTROL:", "")]),
+        (1.4, [(1.0, "ALUMNO(A):", "")]),
         (1.4, [(0.65, "PROFESOR(A):", ""), (0.35, "GRUPO:", "")]),
-        (1.4, [(0.35, "FECHA:", "01/12/2026"), (0.3, "LÁMINA:", "1 / 1"), (0.35, "CALIFICACIÓN:", "")]),
+        (1.4, [(0.5, "FECHA:", "01/12/2026"), (0.5, "CALIFICACIÓN:", "")]),
         (1.4, [(0.35, "ESCALA:", "1:1 (DET. D 2:1)"), (0.3, "ACOTACIÓN:", "cm"),
                (0.35, "HOJA:", "90 x 60 cm")]),
-        (1.4, [(0.65, "MATERIAL:", "CPVC + INSERTO DE LATÓN"), (0.35, "NORMA:", "ASTM D2846")]),
-        (1.4, [(0.65, "MEDIDAS DE LA PIEZA:", "5.20 x 5.45 x 3.80 cm"), (0.35, "PROYECCIÓN:", "")]),
         (1.4, [(0.5, "REVISÓ:", ""), (0.5, "FIRMA:", "")]),
     ]
     alto = sum(h for h, _ in filas)
@@ -203,7 +201,6 @@ def solapa(msp):
                        dxfattribs={"layer": cap, "lineweight": 50})
     y = y1
     h_et, h_val = 0.22, 0.32
-    simbolo_en = None
     for h, celdas in filas:
         y -= h
         if y > y0 + 1e-6:
@@ -218,18 +215,7 @@ def solapa(msp):
                 texto(msp, val, (x + W * frac / 2, y + h / 2 - 0.25), 0.55, cap, MC)
             elif val:
                 texto(msp, val, (x + 0.2, y + 0.45), h_val, cap, ML)
-            if etq == "PROYECCIÓN:":
-                simbolo_en = (x + 2.0, y + h / 2 - 0.15)
             x += w
-
-    # simbolo de proyeccion: tercer angulo (sistema americano)
-    sx, sy = simbolo_en
-    s = 0.22
-    msp.add_lwpolyline([(sx - 1.6, sy - 1.0 * s), (sx - 0.6, sy - 2.0 * s), (sx - 0.6, sy + 2.0 * s),
-                        (sx - 1.6, sy + 1.0 * s)], close=True, dxfattribs={"layer": cap})
-    msp.add_circle((sx + 0.6, sy), 2.0 * s, dxfattribs={"layer": cap})
-    msp.add_circle((sx + 0.6, sy), 1.0 * s, dxfattribs={"layer": cap})
-    texto(msp, "3er ÁNGULO", (sx + 1.6, sy), 0.2, cap, ML)
 
     # notas sobre la solapa
     notas = [
