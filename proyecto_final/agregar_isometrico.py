@@ -53,7 +53,7 @@ INSERTO_R = 1.15                 # inserto de laton: diametro 2.3
 ROSCA_R = 0.95                   # rosca: diametro 1.9
 ROSCA_Z0 = 1.9                   # fondo de la rosca (profundidad 1.9)
 ROSCA_PASO = 0.21                # paso dibujado en el corte C-C
-ROSCA_H = 0.08                   # profundidad del filete (representacion)
+ROSCA_Z_INI = 1.912              # primera linea de rosca del corte C-C (lado -Y de la pared)
 
 ISO_S = math.sqrt(3.0 / 2.0)     # dibujo isometrico: medidas reales sobre los ejes
 ISO_CENTRO_X = 55.4              # alineado con la VISTA LATERAL
@@ -112,17 +112,37 @@ def modelo():
         cuerpo = cuerpo.cut(k)
     cuerpo = cuerpo.clean()
 
-    # inserto de laton con filetes (anillos en V) para que se vea la rosca como en la foto
+    # inserto de laton (anillo Ø2.3 / Ø1.9); la rosca se dibuja aparte como en el corte C-C
     inserto = cyl(INSERTO_R, (0, 0, ROSCA_Z0), (0, 0, 1), SALIDA_Z1 - ROSCA_Z0)
     inserto = inserto.cut(cyl(ROSCA_R, (0, 0, ROSCA_Z0 - 0.1), (0, 0, 1), 3))
-    z = ROSCA_Z0 + ROSCA_PASO
-    while z < SALIDA_Z1 - ROSCA_PASO * 0.6:
-        surco = (cq.Workplane("XZ").moveTo(ROSCA_R - 0.01, z - ROSCA_PASO * 0.35)
-                 .lineTo(ROSCA_R + ROSCA_H, z).lineTo(ROSCA_R - 0.01, z + ROSCA_PASO * 0.35).close()
-                 .revolve(360, (0, 0, 0), (0, 1, 0)).val())
-        inserto = inserto.cut(surco)
-        z += ROSCA_PASO
     return cuerpo, inserto.clean()
+
+
+def lineas_rosca():
+    """Rosca como la dibujo el usuario en el corte C-C: helice sobre la pared del barreno
+    (Ø1.9) con paso 0.21, que sube hacia el socket (+Y) en la pared vista en el corte.
+    Devuelve los tramos 3D visibles desde el punto de vista isometrico (a traves de la boca)."""
+    n = V(*N_VISTA).normalized()
+    dxy = (n.x / n.z, n.y / n.z)            # desplazamiento horizontal por unidad de altura
+    # en la pared X<0 (phi entre 90 y 270 grados) z sube al ir hacia +Y (phi decreciente)
+    z_de = lambda phi: ROSCA_Z_INI + (1.5 * math.pi - phi) / (2 * math.pi) * ROSCA_PASO
+    phi_fin = 1.5 * math.pi - (SALIDA_Z1 - ROSCA_Z_INI) / ROSCA_PASO * 2 * math.pi
+    pasos = int((1.5 * math.pi - phi_fin) / math.radians(3)) + 1
+    tramos, actual = [], []
+    for i in range(pasos + 1):
+        phi = 1.5 * math.pi - (1.5 * math.pi - phi_fin) * i / pasos
+        z = z_de(phi)
+        x, y = ROSCA_R * math.cos(phi), ROSCA_R * math.sin(phi)
+        h = SALIDA_Z1 - z
+        visible = h >= 0 and math.hypot(x + h * dxy[0], y + h * dxy[1]) <= ROSCA_R + 1e-9
+        if visible:
+            actual.append(V(x, y, z))
+        elif actual:
+            tramos.append(actual)
+            actual = []
+    if actual:
+        tramos.append(actual)
+    return [t for t in tramos if len(t) >= 2]
 
 
 # ---------------------------------------------------------------------------
@@ -234,6 +254,14 @@ def main():
     attr = {"layer": capa}
     for e in aristas:
         a_dxf(msp, e, T, ISO_S, attr)
+
+    # rosca (helice del corte C-C) proyectada con el mismo sistema de la vista
+    n = V(*N_VISTA).normalized()
+    xd = V(*X_DIBUJO).normalized()
+    yd = n.cross(xd)
+    for tramo in lineas_rosca():
+        pts = [T(V(p.dot(xd), p.dot(yd), 0)) for p in tramo]
+        msp.add_spline(fit_points=pts, dxfattribs=attr)
 
     t = msp.add_text(TITULO[0], height=0.3603764918340949,
                      dxfattribs={"layer": "G - Textos", "style": "ARIAL"})
